@@ -6,3 +6,4 @@ run/
 .vscode/
 phoenix-pack/tools/preview/
 sakura-pack/tools/preview/
+__pycache__/
