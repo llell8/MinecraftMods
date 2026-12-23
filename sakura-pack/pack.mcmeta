@@ -1,0 +1,9 @@
+{
+  "pack": {
+    "description": "\u00a7d\u00a7lSakura PvP \u00a7r\u00a7f- petals in the wind",
+    "pack_format": 34,
+    "supported_formats": [34, 99],
+    "min_format": 34,
+    "max_format": 99
+  }
+}

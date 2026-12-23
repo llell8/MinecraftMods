@@ -5,3 +5,4 @@ run/
 *.iml
 .vscode/
 phoenix-pack/tools/preview/
+sakura-pack/tools/preview/

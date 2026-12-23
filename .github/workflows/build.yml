@@ -81,3 +81,26 @@ jobs:
           body: "Automatic build of ${{ github.sha }}. Drop PhoenixPvP.zip into .minecraft/resourcepacks."
           files: |
             PhoenixPvP.zip
+
+  sakura-pack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Zip resource pack
+        working-directory: sakura-pack
+        run: zip -r ../SakuraPvP.zip pack.mcmeta pack.png assets
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sakura-pvp-pack
+          path: SakuraPvP.zip
+      - name: Publish pack release
+        if: github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: sakura-pack-latest
+          name: Sakura PvP resource pack (latest build)
+          prerelease: true
+          make_latest: false
+          body: "Automatic build of ${{ github.sha }}. Drop SakuraPvP.zip into .minecraft/resourcepacks."
+          files: |
+            SakuraPvP.zip
