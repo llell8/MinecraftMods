@@ -31,8 +31,7 @@ PINK_DARK, PINK, PINK_MID, PINK_LIGHT = (
 GOLD = "#ffd866"
 
 AURA_FRAMES = 64    # 1 tick each
-SIDES = 8           # panels in the ring around the blade
-AURA = 96           # aura frame size in texels
+AURA = 72           # petal sheet frame size, 3 texels per model unit
 
 
 def rgba(hex_colour, alpha=255):
@@ -99,11 +98,11 @@ BLOSSOM = [
     "ww..ww",
 ]
 CODES = {"o": PINK_DARK, "m": PINK, "l": PINK_MID, "w": PINK_LIGHT, "g": GOLD}
-# The game darkens held items, so the ring uses brighter pinks than the icon.
-RING_CODES = {"o": "#f0649c", "m": "#ff8ebb", "l": "#ffb0cf", "w": "#ffd6e6", "g": "#ffe27a"}
+# The game darkens held items, so the petals around them use brighter pinks than the icon.
+HELD_CODES = {"o": "#f0649c", "m": "#ff8ebb", "l": "#ffb0cf", "w": "#ffd6e6", "g": "#ffe27a"}
 
 
-def stamp(img, sprite, cx, cy, wrap, codes=CODES):
+def stamp(img, sprite, cx, cy, codes=CODES):
     h, w = len(sprite), len(sprite[0])
     x0, y0 = round(cx - w / 2), round(cy - h / 2)
     for j, row in enumerate(sprite):
@@ -111,43 +110,46 @@ def stamp(img, sprite, cx, cy, wrap, codes=CODES):
             if code == ".":
                 continue
             x, y = x0 + i, y0 + j
-            if wrap:
-                x %= img.width
             if 0 <= x < img.width and 0 <= y < img.height:
                 img.putpixel((x, y), rgba(codes[code]))
 
 
 def aura_frames():
-    """The unrolled ring: x runs around the blade, y runs along it.
+    """Flat petals falling across the sword, which lies on the frame's diagonal.
 
-    Each petal makes whole turns per loop, so the last frame meets the first.
+    Each petal crosses once per loop, so the last frame meets the first.
     """
-    rng = random.Random(7)
-    petals = [dict(x=(i * 0.382) % 1, y=(i + 0.5) / 26, turns=1,
-                   sway=rng.uniform(1, 2.5), off=rng.random(),
-                   blossom=i % 6 == 0) for i in range(26)]
-    sparks = [dict(x=rng.random(), y=rng.random(), off=rng.random()) for _ in range(24)]
+    rng = random.Random(11)
+    count = 18
+    petals = [dict(along=(i + 0.5) / count, off=(i * 0.382) % 1,
+                   sway=rng.uniform(1.5, 3), blossom=i % 6 == 2) for i in range(count)]
+    sparks = [dict(along=rng.random(), side=rng.uniform(-16, 16), off=rng.random())
+              for _ in range(14)]
+
+    def on_blade(along):            # hilt at bottom left, tip at top right
+        return 10 + along * 52, 62 - along * 52
+
     frames = []
     for f in range(AURA_FRAMES):
         t = f / AURA_FRAMES
         img = Image.new("RGBA", (AURA, AURA))
         for s in sparks:
             life = (t * 2 + s["off"]) % 1
-            if life < 0.6:
-                x = int((s["x"] + t) % 1 * AURA)
-                y = int((s["y"] - t) % 1 * AURA)
-                img.putpixel((x, y), rgba("#ffffff" if life < 0.3 else PINK_LIGHT))
+            if life < 0.5:
+                x, y = on_blade(s["along"])
+                stamp(img, ["w"], x + s["side"] / 2, y + s["side"], HELD_CODES)
         for p in petals:
-            x = (p["x"] + p["turns"] * t) % 1 * AURA
-            travel = (p["y"] - t) % 1               # rises from hilt to tip
-            y = travel * AURA + p["sway"] * math.sin(2 * math.pi * (2 * t + p["off"]))
-            if travel < 0.05 or travel > 0.95:      # bud in and out at the ends
-                stamp(img, [".l.", "lml", ".l."], x, y, True, RING_CODES)
+            fall = (t + p["off"]) % 1
+            x, y = on_blade(p["along"])
+            x += p["sway"] * math.sin(2 * math.pi * (2 * fall + p["off"])) - (fall - 0.5) * 8
+            y += (fall - 0.5) * 40
+            if fall < 0.07 or fall > 0.93:          # bud in and out at the ends
+                sprite = [".l.", "lml", ".l."]
             elif p["blossom"]:
-                stamp(img, BLOSSOM, x, y, True, RING_CODES)
+                sprite = BLOSSOM
             else:
-                pose = int((t * 4 + p["off"]) * len(PETALS)) % len(PETALS)
-                stamp(img, PETALS[pose], x, y, True, RING_CODES)
+                sprite = PETALS[int((fall * 4 + p["off"]) * len(PETALS)) % len(PETALS)]
+            stamp(img, sprite, x, y, HELD_CODES)
         frames.append(img)
     return frames
 
@@ -165,14 +167,14 @@ def icon_petal_frames():
             fall = (t + off) % 1
             y = fall * 38 - 3
             x = x0 - fall * 8 + 1.8 * math.sin(2 * math.pi * (fall * 2 + off))
-            stamp(img, small[int(t * 8 + i) % 4], x, y, False)
+            stamp(img, small[int(t * 8 + i) % 4], x, y)
         frames.append(img)
     return frames
 
 
 # --- models ----------------------------------------------------------------
 
-# Vanilla handheld transforms, repeated because the ring is not a flat item model.
+# Vanilla handheld transforms, repeated because the petal sheet is not a flat item model.
 DISPLAY = {
     "thirdperson_righthand": {"rotation": [0, -90, 55], "translation": [0, 4, 0.5], "scale": [0.85] * 3},
     "thirdperson_lefthand": {"rotation": [0, 90, -55], "translation": [0, 4, 0.5], "scale": [0.85] * 3},
@@ -185,29 +187,17 @@ DISPLAY = {
 
 
 def aura_model():
-    radius = 4.8
-    half = radius * math.tan(math.pi / SIDES)
-    y0, y1 = -2, 22            # along the blade, before tilting onto the diagonal
-    elements = []
-    for i in range(SIDES):
-        u0, u1 = 16 * i / SIDES, 16 * (i + 1) / SIDES
-        face = {"texture": "#petals"}
-        elements.append({
-            "from": [round(8 - half, 4), y0, 8 + radius],
-            "to": [round(8 + half, 4), y1, 8 + radius],
-            # Turn the panel around the blade, then lean it onto the sword's diagonal.
-            "rotation": {"origin": [8, 8, 8], "x": 0, "y": 360 / SIDES * i, "z": -45},
-            "shade": False,
-            "light_emission": 10,
-            "faces": {
-                "south": {"uv": [u0, 0, u1, 16], **face},
-                "north": {"uv": [u1, 0, u0, 16], **face},   # same petals from behind
-            },
-        })
+    """One flat sheet on each side of the sword, each visible from its own side."""
+    lo, hi = -4, 20
+    def sheet(z, side, uv):
+        return {"from": [lo, lo, z], "to": [hi, hi, z], "shade": False, "light_emission": 10,
+                "faces": {side: {"uv": uv, "texture": "#petals"}}}
     return {"gui_light": "front",
-            "textures": {"petals": "minecraft:item/sakura/petal_ring",
-                         "particle": "minecraft:item/sakura/petal_ring"},
-            "display": DISPLAY, "elements": elements}
+            "textures": {"petals": "minecraft:item/sakura/petals",
+                         "particle": "minecraft:item/sakura/petals"},
+            "display": DISPLAY,
+            "elements": [sheet(8.6, "south", [0, 0, 16, 16]),
+                         sheet(7.4, "north", [16, 0, 0, 16])]}
 
 
 def main():
@@ -217,9 +207,9 @@ def main():
         "description": "\u00a7dSakura Swords\u00a7r\n\u00a77Petals swirl around every blade",
         "min_format": 75, "max_format": 75}})
 
-    save_animation("petal_ring", aura_frames(), 1)
+    save_animation("petals", aura_frames(), 1)
     save_animation("petal_drift", icon_petal_frames(), 1)
-    write_json(MODELS / "petal_ring.json", aura_model())
+    write_json(MODELS / "petals.json", aura_model())
 
     misc = PACK / "assets/minecraft/textures/misc"
     misc.mkdir(parents=True)
@@ -234,17 +224,17 @@ def main():
                    {"parent": "minecraft:item/handheld",
                     "textures": {"layer0": f"minecraft:item/{name}",
                                  "layer1": "minecraft:item/sakura/petal_drift"}})
-        # Flat icon in slots; vanilla sword plus orbiting petals everywhere else.
+        # Flat icon in slots; vanilla sword plus flat falling petals everywhere else.
         write_json(ITEMS / f"{name}.json", {"model": {
             "type": "minecraft:select", "property": "minecraft:display_context",
             "cases": [{"when": "gui",
                        "model": {"type": "minecraft:model", "model": icon, **tint}}],
             "fallback": {"type": "minecraft:composite", "models": [
                 {"type": "minecraft:model", "model": f"minecraft:item/{name}", **tint},
-                {"type": "minecraft:model", "model": "minecraft:item/sakura/petal_ring"}]}}})
+                {"type": "minecraft:model", "model": "minecraft:item/sakura/petals"}]}}})
 
     icon = Image.new("RGBA", (16, 16), rgba("#5a2f55"))
-    stamp(icon, BLOSSOM, 8, 8, False)
+    stamp(icon, BLOSSOM, 8, 8)
     icon.resize((128, 128), Image.NEAREST).save(PACK / "pack.png")
 
     ZIP.parent.mkdir(exist_ok=True)

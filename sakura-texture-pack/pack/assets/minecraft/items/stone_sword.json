@@ -32,7 +32,7 @@
         },
         {
           "type": "minecraft:model",
-          "model": "minecraft:item/sakura/petal_ring"
+          "model": "minecraft:item/sakura/petals"
         }
       ]
     }

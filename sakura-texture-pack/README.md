@@ -3,7 +3,7 @@
 A resource pack for Minecraft Java 1.21.11. No mods needed.
 
 - Swords keep their vanilla look, with a light pink tint.
-- Animated petals orbit the sword in hand, on the ground and in item frames, and
+- Animated 2D petals fall across the sword in hand, on the ground and in item frames, and
   drift over its inventory icon.
 - The enchantment glint is pink. Minecraft shares one glint texture between
   items, so other enchanted items turn pink too.
