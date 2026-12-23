@@ -31,7 +31,7 @@ PINK_DARK, PINK, PINK_MID, PINK_LIGHT = (
 GOLD = "#ffd866"
 
 AURA_FRAMES = 64    # 1 tick each
-AURA = 72           # petal sheet frame size, 3 texels per model unit
+AURA = 24           # petal sheet frame size: 1 texel per model unit, same pixels as the sword
 
 
 def rgba(hex_colour, alpha=255):
@@ -82,21 +82,11 @@ def glint_texture(size=128):
 
 # --- petals ----------------------------------------------------------------
 
-# Tumbling petal poses. o = outline/shade, m = mid, l = light, w = highlight.
-PETALS = [
-    [".ll..", "lwll.", "lllmo", ".lmmo", "..oo."],
-    ["..l..", ".lwl.", ".llm.", ".mmo.", "..o.."],
-    [".....", ".llw.", "lllmm", ".omo.", "....."],
-    ["..ll.", ".llwl", "omlll", "ommm.", ".oo.."],
-]
-BLOSSOM = [
-    "..ww..",
-    "ww.lww",
-    "wlgglw",
-    ".lggl.",
-    ".wllw.",
-    "ww..ww",
-]
+# Drawn on the sword's own 16x pixel grid.
+# o = shade, m = mid, l = light, w = highlight, g = gold.
+PETALS = [["wl", "lm"], ["wl"], ["lw", "ml"], ["w", "m"]]
+BUD = ["l"]
+BLOSSOM = [".w.", "wgw", ".w."]
 CODES = {"o": PINK_DARK, "m": PINK, "l": PINK_MID, "w": PINK_LIGHT, "g": GOLD}
 # The game darkens held items, so the petals around them use brighter pinks than the icon.
 HELD_CODES = {"o": "#f0649c", "m": "#ff8ebb", "l": "#ffb0cf", "w": "#ffd6e6", "g": "#ffe27a"}
@@ -120,31 +110,24 @@ def aura_frames():
     Each petal crosses once per loop, so the last frame meets the first.
     """
     rng = random.Random(11)
-    count = 18
+    count = 11
     petals = [dict(along=(i + 0.5) / count, off=(i * 0.382) % 1,
-                   sway=rng.uniform(1.5, 3), blossom=i % 6 == 2) for i in range(count)]
-    sparks = [dict(along=rng.random(), side=rng.uniform(-16, 16), off=rng.random())
-              for _ in range(14)]
+                   sway=rng.uniform(0.5, 1), blossom=i % 5 == 2) for i in range(count)]
 
     def on_blade(along):            # hilt at bottom left, tip at top right
-        return 10 + along * 52, 62 - along * 52
+        return 3.5 + along * 17, 20.5 - along * 17
 
     frames = []
     for f in range(AURA_FRAMES):
         t = f / AURA_FRAMES
         img = Image.new("RGBA", (AURA, AURA))
-        for s in sparks:
-            life = (t * 2 + s["off"]) % 1
-            if life < 0.5:
-                x, y = on_blade(s["along"])
-                stamp(img, ["w"], x + s["side"] / 2, y + s["side"], HELD_CODES)
         for p in petals:
             fall = (t + p["off"]) % 1
             x, y = on_blade(p["along"])
-            x += p["sway"] * math.sin(2 * math.pi * (2 * fall + p["off"])) - (fall - 0.5) * 8
-            y += (fall - 0.5) * 40
+            x += p["sway"] * math.sin(2 * math.pi * (2 * fall + p["off"])) - (fall - 0.5) * 3
+            y += (fall - 0.5) * 14
             if fall < 0.07 or fall > 0.93:          # bud in and out at the ends
-                sprite = [".l.", "lml", ".l."]
+                sprite = BUD
             elif p["blossom"]:
                 sprite = BLOSSOM
             else:
@@ -156,18 +139,16 @@ def aura_frames():
 
 def icon_petal_frames():
     """Petals drifting across the flat inventory icon."""
-    small = [[".l.", "lwm", ".mo"], ["ll.", "wmo", ".o."],
-             [".lw", "lm.", "o.."], ["...", "lwl", "mmo"]]
-    starts = [(4, 0.0), (15, 0.3), (24, 0.62), (30, 0.12), (9, 0.75), (20, 0.9)]
+    starts = [(3, 0.0), (8, 0.3), (13, 0.62), (16, 0.12), (6, 0.75)]
     frames = []
     for f in range(AURA_FRAMES):
         t = f / AURA_FRAMES
-        img = Image.new("RGBA", (32, 32))
+        img = Image.new("RGBA", (16, 16))
         for i, (x0, off) in enumerate(starts):
             fall = (t + off) % 1
-            y = fall * 38 - 3
-            x = x0 - fall * 8 + 1.8 * math.sin(2 * math.pi * (fall * 2 + off))
-            stamp(img, small[int(t * 8 + i) % 4], x, y)
+            y = fall * 20 - 2
+            x = x0 - fall * 4 + 0.8 * math.sin(2 * math.pi * (fall * 2 + off))
+            stamp(img, PETALS[int(t * 8 + i) % len(PETALS)], x, y)
         frames.append(img)
     return frames
 
@@ -204,7 +185,7 @@ def main():
     shutil.rmtree(PACK, ignore_errors=True)
 
     write_json(PACK / "pack.mcmeta", {"pack": {
-        "description": "\u00a7dSakura Swords\u00a7r\n\u00a77Petals swirl around every blade",
+        "description": "\u00a7dSakura Swords\u00a7r\n\u00a77Petals fall across every blade",
         "min_format": 75, "max_format": 75}})
 
     save_animation("petals", aura_frames(), 1)
@@ -233,8 +214,8 @@ def main():
                 {"type": "minecraft:model", "model": f"minecraft:item/{name}", **tint},
                 {"type": "minecraft:model", "model": "minecraft:item/sakura/petals"}]}}})
 
-    icon = Image.new("RGBA", (16, 16), rgba("#5a2f55"))
-    stamp(icon, BLOSSOM, 8, 8)
+    icon = Image.new("RGBA", (8, 8), rgba("#5a2f55"))
+    stamp(icon, BLOSSOM, 4, 4)
     icon.resize((128, 128), Image.NEAREST).save(PACK / "pack.png")
 
     ZIP.parent.mkdir(exist_ok=True)
