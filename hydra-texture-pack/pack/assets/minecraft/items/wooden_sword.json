@@ -1,0 +1,40 @@
+{
+  "model": {
+    "type": "minecraft:composite",
+    "models": [
+      {
+        "type": "minecraft:model",
+        "model": "minecraft:item/wooden_sword"
+      },
+      {
+        "type": "minecraft:select",
+        "property": "minecraft:display_context",
+        "cases": [
+          {
+            "when": [
+              "firstperson_righthand",
+              "thirdperson_righthand"
+            ],
+            "model": {
+              "type": "minecraft:model",
+              "model": "minecraft:item/hydra/running_venom"
+            }
+          },
+          {
+            "when": [
+              "firstperson_lefthand",
+              "thirdperson_lefthand"
+            ],
+            "model": {
+              "type": "minecraft:model",
+              "model": "minecraft:item/hydra/coated_edge"
+            }
+          }
+        ],
+        "fallback": {
+          "type": "minecraft:empty"
+        }
+      }
+    ]
+  }
+}
