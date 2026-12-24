@@ -7,7 +7,7 @@ A resource pack for Minecraft Java 1.21.11. No mods needed. Work in progress:
   it. The worn armor wave comes from a small addition to the
   game's `entity.fsh` shader, so it does not show while an Iris/OptiFine shader pack is on.
 - Ender pearls are poison green with swirling venom, and the plain shield is dark
-  green-gray. Other utility items (tools, bows, apples, totems, buckets, potions and so
+  green-gray with a single wave sliding down it. Other utility items (tools, bows, apples, totems, buckets, potions and so
   on) keep their vanilla look with a dark tint and the same sliding wave.
 - Cobwebs are pale gray-green with falling venom drops.
 - The enchantment glint is a dark green-gray on items and armor.

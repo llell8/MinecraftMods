@@ -404,22 +404,41 @@ def write_pearl(vanilla):
 
 
 def write_shield(vanilla):
-    """Plain shield in dark green-gray with the wave on its front. Banner shields stay vanilla."""
+    """Plain shield in dark green-gray with one wave at a time sliding down its front.
+
+    Banner shields stay vanilla.
+    """
     light = vanilla.light("entity/shield_base_nopattern")
-    size = len(WAVE)
+    size, gap = len(WAVE), 22           # gap: bare texels between waves, so only one shows
+    count = size + gap
     frames = []
-    for f in range(32):
+    for f in range(2 * count):
         img = Image.new("RGBA", (64, 64))
         for (x, y), level in light.items():
             colour = ramp(((8, 12, 8), (52, 66, 52), (112, 132, 108)), level * 1.3)
             if 2 <= x < 12 and 2 <= y < 22:
-                place = (y + abs(x - 6.5) * WAVE_SLOPE - f / 32 * size * 2) % size
-                step = int(place) % size
-                opacity = WAVE[step] + (WAVE[(step + 1) % size] - WAVE[step]) * (place % 1)
-                colour = mix(colour, VENOM, 1.3 * opacity)
+                place = (y + abs(x - 6.5) * WAVE_SLOPE - f / 2) % count - gap
+                if place >= 0:
+                    step = int(place) % size
+                    opacity = WAVE[step] + (WAVE[(step + 1) % size] - WAVE[step]) * (place % 1)
+                    colour = mix(colour, VENOM, 1.3 * opacity)
             img.putpixel((x, y), tuple(round(c) for c in colour) + (255,))
         frames.append(img)
-    save_strip(PACK / "assets/minecraft/textures/entity/shield_base_nopattern.png", frames, 2)
+    save_strip(PACK / "assets/minecraft/textures/entity/shield_base_nopattern.png", frames, 1)
+
+    # The game keeps a still picture of the shield for the hotbar, because it only looks
+    # for animation in flat item models. An invisible animated speck makes it redraw.
+    blank = [Image.new("RGBA", (16, 16)) for _ in range(2)]
+    save_strip(PACK / "assets/minecraft/textures/item/hydra/redraw.png", blank, 1)
+    texture = "minecraft:item/hydra/redraw"
+    write_json(PACK / "assets/minecraft/models/item/hydra/redraw.json", {
+        "textures": {"blank": texture, "particle": "minecraft:block/dark_oak_planks"},
+        "elements": [{"from": [7, 7, 8], "to": [9, 9, 8],
+                      "faces": {"south": {"uv": [0, 0, 16, 16], "texture": "#blank"}}}]})
+    definition = vanilla.json("items/shield")
+    definition["model"] = {"type": "minecraft:composite", "models": [
+        definition["model"], {"type": "minecraft:model", "model": texture}]}
+    write_json(PACK / "assets/minecraft/items/shield.json", definition)
 
 
 # --- cobweb ----------------------------------------------------------------
