@@ -27,7 +27,8 @@ ZIP = HERE / "build" / "PoisonHydra.zip"
 # first, so mid-tones come out much darker in game than they look here.
 GLINT_GRAY = (62, 86, 66)       # dull haze between the streaks
 GLINT_GREEN = (100, 160, 84)    # venom streaks
-ARMOR_STRENGTH = 0.85           # armor covers more of the screen, so it is dimmer
+ITEM_STRENGTH = 0.8             # 1 is the strongest; the game squares this too
+ARMOR_STRENGTH = 0.68           # armor covers more of the screen, so it is dimmer
 
 # Sword effect, drawn on the vanilla sword's own 16x16 pixel grid.
 SWORDS = ("wooden", "stone", "copper", "iron", "golden", "diamond", "netherite")
@@ -176,16 +177,6 @@ class Vanilla:
                     steps.setdefault(min(7, sum(rgb) * 8 // 765), []).append(rgb)
         return {k: tuple(sum(c) / len(v) for c in zip(*v)) for k, v in steps.items()}
 
-    def model(self, name):
-        """Textures and display transforms of an item model, with its parents' included."""
-        textures, display = {}, {}
-        while name and "builtin/" not in name:
-            data = self.json("models/" + name.removeprefix("minecraft:"))
-            textures = data.get("textures", {}) | textures
-            display = data.get("display", {}) | display
-            name = data.get("parent")
-        return textures, display
-
     def light(self, path):
         """Brightness 0..1 of every visible pixel, by position."""
         name = f"assets/minecraft/textures/{path}.png"
@@ -322,50 +313,7 @@ def write_armor(vanilla):
                 write_json(PACK / f"assets/minecraft/items/{name}.json", definition)
 
 
-# --- utility items ---------------------------------------------------------
-
-TOOLS = [f"{tier}_{tool}" for tier in SWORDS for tool in ("pickaxe", "axe", "shovel", "hoe")]
-UTILITIES = """ender_eye golden_apple enchanted_golden_apple totem_of_undying experience_bottle
-    end_crystal wind_charge firework_rocket bow crossbow arrow spectral_arrow trident mace elytra
-    fishing_rod shears flint_and_steel bucket water_bucket lava_bucket powder_snow_bucket
-    milk_bucket snowball egg chorus_fruit spyglass""".split()
-POTIONS = "potion splash_potion lingering_potion tipped_arrow".split()
-UTILITY_TINT = (10, 30, 12)
-UTILITY_DARK = 0.24             # potions get none, so their colours stay readable
-
-
-def write_utilities(vanilla):
-    done = {}
-
-    def overlay(name, dark):
-        """The wave for one item model, or None if it is not a flat 16x16 picture."""
-        if name not in done:
-            textures, display = vanilla.model(name)
-            light = {}
-            for key, texture in textures.items():
-                if key.startswith("layer"):
-                    light |= vanilla.light(texture.removeprefix("minecraft:"))
-            flat = light and max(max(p) for p in light) < 16
-            done[name] = write_effect(name.split("/")[-1], wave_icon(light, UTILITY_TINT, dark),
-                                      display) if flat else None
-        return done[name]
-
-    def add(node, dark):
-        """Lay the wave over every plain model in an item definition."""
-        if isinstance(node, list):
-            return [add(n, dark) for n in node]
-        if not isinstance(node, dict):
-            return node
-        if node.get("type") == "minecraft:model":
-            effect = overlay(node["model"], dark)
-            return {"type": "minecraft:composite", "models": [node, effect]} if effect else node
-        return {k: add(v, dark) for k, v in node.items()}
-
-    for name in TOOLS + UTILITIES + POTIONS:
-        definition = vanilla.json(f"items/{name}")
-        definition["model"] = add(definition["model"], 0 if name in POTIONS else UTILITY_DARK)
-        write_json(PACK / f"assets/minecraft/items/{name}.json", definition)
-
+# --- pearl, shield, wind charge, mace --------------------------------------
 
 def ramp(colours, t):
     t = max(0, min(1, t)) * (len(colours) - 1)
@@ -441,6 +389,86 @@ def write_shield(vanilla):
     write_json(PACK / "assets/minecraft/items/shield.json", definition)
 
 
+GUST = (                        # outline of the wind charge item
+    "................", "................", "....######......", "..##########....",
+    "....#########...", ".#############..", "############....", "..#############.",
+    "...#############", ".#############..", "..###########...", "....##########..",
+    "...########.....", ".....#####......", "................", "................")
+
+
+def write_wind_charge(vanilla):
+    """A ball of pale green wind, much lighter than the pearl so the two never look alike."""
+    greens = ((44, 92, 46), (104, 172, 84), (172, 226, 140), (232, 255, 212))
+    frames = []
+    for f in range(24):
+        img = Image.new("RGBA", (16, 16))
+        for y, row in enumerate(GUST):
+            for x, mark in enumerate(row):
+                if mark != "#":
+                    continue
+                # Streaks blowing sideways, bent round the ball, lit from above.
+                bend = 0.35 * (y - 7.5) ** 2 / 5
+                streak = math.sin(2 * math.pi * ((x + bend + 3 * (y // 2)) / 12 - f / 24))
+                edge = x == 0 or x == 15 or row[x - 1] == "." or row[x + 1] == "."
+                level = 0.62 + 0.36 * streak - 0.03 * (y - 7) - (0.22 if edge else 0)
+                img.putpixel((x, y), tuple(round(c) for c in ramp(greens, level)) + (255,))
+        frames.append(img)
+    save_strip(PACK / "assets/minecraft/textures/item/wind_charge.png", frames, 1)
+
+    # The thrown one is a see-through sheet that the game already spins: recolour it.
+    path = "assets/minecraft/textures/entity/projectiles/wind_charge.png"
+    img = Image.open(io.BytesIO(vanilla.zip.read(path))).convert("RGBA")
+    for x in range(img.width):
+        for y in range(img.height):
+            *rgb, alpha = img.getpixel((x, y))
+            if alpha:
+                colour = ramp(greens, 1.7 * sum(rgb) / 765 - 0.45)
+                img.putpixel((x, y), tuple(round(c) for c in colour) + (alpha,))
+    (PACK / path).parent.mkdir(parents=True, exist_ok=True)
+    img.save(PACK / path, optimize=True)
+
+
+MACE_SPIKES = ((10, 0), (6, 1), (14, 1), (5, 5), (15, 5), (14, 9), (10, 10))
+MACE_CRACKS = {(10, 5): 0, (9, 5): 0, (10, 4): 0, (9, 4): 0,        # core, then outwards
+               (8, 3): 1, (11, 3): 1, (8, 6): 1, (11, 6): 1,
+               (7, 3): 2, (12, 2): 2, (8, 7): 2, (12, 6): 2, (11, 7): 2, (13, 5): 3, (9, 2): 3}
+
+
+def write_mace():
+    """A spiked ball of dark scales, cracked open by glowing venom that runs down the grip."""
+    iron = ((12, 18, 13), (34, 48, 36), (66, 86, 66), (120, 144, 112))
+    count = 40
+    frames = []
+    for f in range(count):
+        img = Image.new("RGBA", (16, 16))
+
+        def put(x, y, colour):
+            img.putpixel((x, y), tuple(round(c) for c in colour) + (255,))
+
+        for x in range(1, 8):           # grip, with bands of venom sliding down it
+            glow = max(0, math.cos(2 * math.pi * (x / 4 + 2 * f / count))) ** 2
+            put(x, 14 - x, mix(iron[2], VENOM_DARK, glow))
+            put(x, 15 - x, mix(iron[1], VENOM, glow))
+            put(x + 1, 15 - x, mix(iron[0], VENOM_DARK, 0.6 * glow))
+        for x in range(3):              # pommel
+            for y in range(13, 16):
+                put(x, y, VENOM if (x, y) == (1, 14) else iron[0 if y == 15 or x == 2 else 1])
+        for x in range(6, 15):          # ball
+            for y in range(1, 10):
+                radius = math.hypot(x - 10, y - 5)
+                if radius <= 4.3:
+                    light = 0.55 - 0.09 * (x - 10) - 0.09 * (y - 5) - (0.35 if radius > 3.7 else 0)
+                    scale = 0.12 if (x + 2 * y) % 4 == 0 else 0
+                    put(x, y, ramp(iron, light + scale))
+        for x, y in MACE_SPIKES:
+            put(x, y, (188, 206, 164))
+        for (x, y), ring in MACE_CRACKS.items():        # a pulse spreading from the core
+            pulse = 0.5 + 0.5 * math.cos(2 * math.pi * (f / count * 2 - ring / 5))
+            put(x, y, mix(VENOM_DARK if ring else VENOM, VENOM_BRIGHT if ring < 2 else VENOM, pulse))
+        frames.append(img)
+    save_strip(PACK / "assets/minecraft/textures/item/mace.png", frames, 1)
+
+
 # --- cobweb ----------------------------------------------------------------
 
 WEB = ((112, 140, 104), (158, 184, 146), (204, 224, 190))   # shadow, strand, highlight
@@ -474,20 +502,21 @@ def main():
     vanilla = Vanilla(sys.argv[1])
     shutil.rmtree(PACK, ignore_errors=True)
     write_json(PACK / "pack.mcmeta", {"pack": {
-        "description": "\u00a72Poison Hydra\u00a7r\n\u00a77Venom on swords, armor, tools and webs",
+        "description": "\u00a72Poison Hydra\u00a7r\n\u00a77Venom on swords, armor, maces and webs",
         "min_format": 75, "max_format": 75}})
 
     misc = PACK / "assets/minecraft/textures/misc"
     misc.mkdir(parents=True)
-    for name, picture in (("item", glint_texture()), ("armor", glint_texture(ARMOR_STRENGTH))):
+    for name, picture in (("item", glint_texture(ITEM_STRENGTH)), ("armor", glint_texture(ARMOR_STRENGTH))):
         path = misc / f"enchanted_glint_{name}.png"
         picture.save(path, optimize=True)
         write_json(Path(f"{path}.mcmeta"), {"texture": {"blur": True}})
     write_swords()
     write_armor(vanilla)
-    write_utilities(vanilla)
     write_pearl(vanilla)
     write_shield(vanilla)
+    write_wind_charge(vanilla)
+    write_mace()
     write_cobweb(vanilla)
     glint_texture().save(PACK / "pack.png")
 
