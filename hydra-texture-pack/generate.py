@@ -20,8 +20,8 @@ ZIP = HERE / "build" / "PoisonHydra.zip"
 
 # Enchantment glint. The game adds this light on top of the item, and squares it
 # first, so mid-tones come out much darker in game than they look here.
-GLINT_GRAY = (100, 132, 104)     # dull haze between the streaks
-GLINT_GREEN = (142, 216, 122)   # venom streaks
+GLINT_GRAY = (62, 86, 66)       # dull haze between the streaks
+GLINT_GREEN = (100, 160, 84)    # venom streaks
 ARMOR_STRENGTH = 0.85           # armor covers more of the screen, so it is dimmer
 
 
