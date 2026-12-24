@@ -1,0 +1,15 @@
+{
+  "model": {
+    "type": "minecraft:composite",
+    "models": [
+      {
+        "type": "minecraft:model",
+        "model": "minecraft:item/mace"
+      },
+      {
+        "type": "minecraft:model",
+        "model": "minecraft:item/hydra/mace"
+      }
+    ]
+  }
+}

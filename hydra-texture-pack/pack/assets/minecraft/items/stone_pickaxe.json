@@ -1,0 +1,15 @@
+{
+  "model": {
+    "type": "minecraft:composite",
+    "models": [
+      {
+        "type": "minecraft:model",
+        "model": "minecraft:item/stone_pickaxe"
+      },
+      {
+        "type": "minecraft:model",
+        "model": "minecraft:item/hydra/stone_pickaxe"
+      }
+    ]
+  }
+}

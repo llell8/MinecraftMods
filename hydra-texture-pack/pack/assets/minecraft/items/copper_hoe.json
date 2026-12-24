@@ -1,0 +1,15 @@
+{
+  "model": {
+    "type": "minecraft:composite",
+    "models": [
+      {
+        "type": "minecraft:model",
+        "model": "minecraft:item/copper_hoe"
+      },
+      {
+        "type": "minecraft:model",
+        "model": "minecraft:item/hydra/copper_hoe"
+      }
+    ]
+  }
+}

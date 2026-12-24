@@ -1,0 +1,15 @@
+{
+  "model": {
+    "type": "minecraft:composite",
+    "models": [
+      {
+        "type": "minecraft:model",
+        "model": "minecraft:item/netherite_hoe"
+      },
+      {
+        "type": "minecraft:model",
+        "model": "minecraft:item/hydra/netherite_hoe"
+      }
+    ]
+  }
+}

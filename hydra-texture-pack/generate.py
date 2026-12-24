@@ -145,6 +145,7 @@ def write_swords():
 ARMOR = {"leather": "leather", "chainmail": "chainmail", "copper": "copper", "iron": "iron",
          "golden": "gold", "diamond": "diamond", "netherite": "netherite", "turtle": "turtle_scute"}
 ARMOR_VENOM = (82, 146, 58)     # darker than on swords, since armor shows much more of it
+ARMOR_LIGHT = 0.64              # armor brightness; 1 is vanilla, lower is blacker
 PIECES = ("helmet", "chestplate", "leggings", "boots")
 # Vanilla transforms for flat items that are not tools.
 ITEM_DISPLAY = {
@@ -164,11 +165,26 @@ class Vanilla:
     def json(self, path):
         return json.loads(self.zip.read(f"assets/minecraft/{path}.json"))
 
-    def average_colour(self, path):
+    def shades(self, path):
+        """The texture's average colour at each of eight brightness steps."""
         img = Image.open(io.BytesIO(self.zip.read(f"assets/minecraft/textures/{path}.png"))).convert("RGBA")
-        pixels = [p[:3] for y in range(img.height) for x in range(img.width)
-                  if (p := img.getpixel((x, y)))[3] > 25]
-        return tuple(sum(c) / len(pixels) for c in zip(*pixels))
+        steps = {}
+        for y in range(img.height):
+            for x in range(img.width):
+                *rgb, alpha = img.getpixel((x, y))
+                if alpha > 25:
+                    steps.setdefault(min(7, sum(rgb) * 8 // 765), []).append(rgb)
+        return {k: tuple(sum(c) / len(v) for c in zip(*v)) for k, v in steps.items()}
+
+    def model(self, name):
+        """Textures and display transforms of an item model, with its parents' included."""
+        textures, display = {}, {}
+        while name and "builtin/" not in name:
+            data = self.json("models/" + name.removeprefix("minecraft:"))
+            textures = data.get("textures", {}) | textures
+            display = data.get("display", {}) | display
+            name = data.get("parent")
+        return textures, display
 
     def light(self, path):
         """Brightness 0..1 of every visible pixel, by position."""
@@ -195,7 +211,7 @@ WAVE_SHADER = """
             && ivec4(round(texelFetch(Sampler0, ivec2(0), 0) * 255.0)) == ivec4(%(mark)s)) {
         ivec2 texel = ivec2(floor(texCoord0 * vec2(64.0, 32.0)));
         bool head = texel.y >= 8 && texel.y < 16;
-        if (!head && texel.y < 20) discard;
+        bool side = head || texel.y >= 20;
         // Middle of the body-part side this texel is on: 8 wide on head, chest and back.
         float centre = float(texel.x / 4 * 4) + 1.5;
         if (head) centre = float(texel.x / 8 * 8) + 3.5;
@@ -205,10 +221,16 @@ WAVE_SHADER = """
                 - GameTime * 1200.0 * %(speed)s, 8.0);
         float wave[8] = float[8](%(wave)s);
         int step = int(place) %% 8;
-        float opacity = mix(wave[step], wave[(step + 1) %% 8], fract(place));
-        if (opacity < 0.01) discard;
+        float opacity = mix(wave[step], wave[(step + 1) %% 8], fract(place)) * float(side);
         vec3 venom = mix(vec3(%(dark)s), vec3(%(venom)s), clamp(place - 4.0, 0.0, 1.0));
-        color = vec4(mix(color.rgb, venom / 255.0, opacity), 1.0);
+#ifdef PER_FACE_LIGHTING
+        vec3 dye = vertexPerFaceColorFront.rgb;
+#else
+        vec3 dye = vertexColor.rgb;
+#endif
+        // Dyed leather is tinted later on; take that back out of the venom.
+        dye = max(dye / max(max(dye.r, dye.g), max(dye.b, 0.001)), 0.1);
+        color = vec4(mix(color.rgb, venom / 255.0 / dye, opacity), 1.0);
     }
 """
 
@@ -233,37 +255,34 @@ def write_armor_shader(vanilla):
     target.write_text(source)
 
 
-def worn_armor(light, metal, legs):
-    """Nearly invisible layer (alpha 16) carrying the metal colour the wave blends with."""
+def worn_armor(light, shades):
+    """Darkened armor at alpha 16, which the shader draws solid with the wave on top."""
     img = Image.new("RGBA", (64, 32))
-    if not light:
-        return img
-    average = sum(light.values()) / len(light)
     for (x, y), level in light.items():
-        img.putpixel((x, y), tuple(min(255, round(c * level / average)) for c in metal) + (16,))
-    if not legs:
-        for x in (10, 13):              # snake eyes on the brow
-            if (x, 9) in light:
-                img.putpixel((x, 9), VENOM_BRIGHT + (255,))
+        shade = shades[min(7, int(level * 8 + 1e-6))]
+        img.putpixel((x, y), tuple(round(c * ARMOR_LIGHT) for c in shade) + (16,))
     img.putpixel((0, 0), WAVE_MARK)
     return img
 
 
-def armor_icon(light):
-    """Arrow-shaped poison waves sliding down the icon, inside its outline."""
-    inside = [(x, y) for x, y in light if all(
-        p in light for p in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)))]
+def wave_icon(light, tint=(0, 0, 0), dark=1 - ARMOR_LIGHT):
+    """Darkened icon with arrow-shaped poison waves sliding down inside its outline."""
     size, passes = len(WAVE), 4         # texels between waves, waves per loop
     frames = []
     for f in range(FRAMES):
         img = Image.new("RGBA", (16, 16))
-        for x, y in inside:
-            place = (y + abs(x - 7.5) * WAVE_SLOPE - f / FRAMES * size * passes) % size
-            step = int(place) % size
-            opacity = WAVE[step] + (WAVE[(step + 1) % size] - WAVE[step]) * (place % 1)
-            colour = mix(ARMOR_VENOM, VENOM, max(0, min(1, place - 4)))
-            # Icons are tiny, so the wave is a little stronger there.
-            img.putpixel((x, y), tuple(round(c) for c in colour) + (round(255 * 1.3 * opacity),))
+        for x, y in light:
+            opacity, colour = 0, tint
+            if all(p in light for p in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1))):
+                place = (y + abs(x - 7.5) * WAVE_SLOPE - f / FRAMES * size * passes) % size
+                step = int(place) % size
+                # Icons are tiny, so the wave is a little stronger there.
+                opacity = 1.3 * (WAVE[step] + (WAVE[(step + 1) % size] - WAVE[step]) * (place % 1))
+                colour = mix(ARMOR_VENOM, VENOM, max(0, min(1, place - 4)))
+            alpha = opacity + dark * (1 - opacity)
+            if alpha:
+                rgb = mix(tint, colour, opacity / alpha)
+                img.putpixel((x, y), tuple(round(c) for c in rgb) + (round(255 * alpha),))
         frames.append(img)
     return frames
 
@@ -275,26 +294,132 @@ def write_armor(vanilla):
         for layer in ("humanoid", "humanoid_leggings"):
             if layer not in equipment["layers"]:
                 continue
-            path = f"textures/entity/equipment/{layer}/hydra/{worn}.png"
-            light = vanilla.light(f"entity/equipment/{layer}/{worn}")
-            metal = vanilla.average_colour(f"entity/equipment/{layer}/{worn}")
-            if worn == "leather":       # drawn in gray and dyed by the game; use undyed brown
-                metal = tuple(m * c / 255 for m, c in zip(metal, (160, 101, 64)))
-            target = PACK / "assets/minecraft" / path
-            target.parent.mkdir(parents=True, exist_ok=True)
-            worn_armor(light, metal, layer == "humanoid_leggings").save(target, optimize=True)
-            equipment["layers"][layer].append({"texture": f"minecraft:hydra/{worn}"})
+            # Leather is two pictures: a dyed one, and undyed details on top.
+            details = vanilla.light(f"entity/equipment/{layer}/{worn}_overlay")
+            for name, hidden in ((worn, details), (f"{worn}_overlay", {})):
+                source = f"entity/equipment/{layer}/{name}"
+                light = {p: v for p, v in vanilla.light(source).items() if p not in hidden}
+                if not light:
+                    continue
+                target = PACK / f"assets/minecraft/textures/entity/equipment/{layer}/hydra/{name}.png"
+                target.parent.mkdir(parents=True, exist_ok=True)
+                worn_armor(light, vanilla.shades(source)).save(target, optimize=True)
+                entry = {"texture": f"minecraft:hydra/{name}"}
+                base = equipment["layers"][layer][0]
+                if name == worn and "dyeable" in base:
+                    entry["dyeable"] = base["dyeable"]
+                equipment["layers"][layer].append(entry)
         write_json(PACK / f"assets/minecraft/equipment/{worn}.json", equipment)
 
         for piece in PIECES:
             name = f"{item}_{piece}"
             light = vanilla.light(f"item/{name}") | vanilla.light(f"item/{name}_overlay")
             if light:
-                effect = write_effect(name, armor_icon(light), ITEM_DISPLAY)
+                effect = write_effect(name, wave_icon(light), ITEM_DISPLAY)
                 definition = vanilla.json(f"items/{name}")
                 definition["model"] = {"type": "minecraft:composite",
                                        "models": [definition["model"], effect]}
                 write_json(PACK / f"assets/minecraft/items/{name}.json", definition)
+
+
+# --- utility items ---------------------------------------------------------
+
+TOOLS = [f"{tier}_{tool}" for tier in SWORDS for tool in ("pickaxe", "axe", "shovel", "hoe")]
+UTILITIES = """ender_eye golden_apple enchanted_golden_apple totem_of_undying experience_bottle
+    end_crystal wind_charge firework_rocket bow crossbow arrow spectral_arrow trident mace elytra
+    fishing_rod shears flint_and_steel bucket water_bucket lava_bucket powder_snow_bucket
+    milk_bucket snowball egg chorus_fruit spyglass""".split()
+POTIONS = "potion splash_potion lingering_potion tipped_arrow".split()
+UTILITY_TINT = (10, 30, 12)
+UTILITY_DARK = 0.24             # potions get none, so their colours stay readable
+
+
+def write_utilities(vanilla):
+    done = {}
+
+    def overlay(name, dark):
+        """The wave for one item model, or None if it is not a flat 16x16 picture."""
+        if name not in done:
+            textures, display = vanilla.model(name)
+            light = {}
+            for key, texture in textures.items():
+                if key.startswith("layer"):
+                    light |= vanilla.light(texture.removeprefix("minecraft:"))
+            flat = light and max(max(p) for p in light) < 16
+            done[name] = write_effect(name.split("/")[-1], wave_icon(light, UTILITY_TINT, dark),
+                                      display) if flat else None
+        return done[name]
+
+    def add(node, dark):
+        """Lay the wave over every plain model in an item definition."""
+        if isinstance(node, list):
+            return [add(n, dark) for n in node]
+        if not isinstance(node, dict):
+            return node
+        if node.get("type") == "minecraft:model":
+            effect = overlay(node["model"], dark)
+            return {"type": "minecraft:composite", "models": [node, effect]} if effect else node
+        return {k: add(v, dark) for k, v in node.items()}
+
+    for name in TOOLS + UTILITIES + POTIONS:
+        definition = vanilla.json(f"items/{name}")
+        definition["model"] = add(definition["model"], 0 if name in POTIONS else UTILITY_DARK)
+        write_json(PACK / f"assets/minecraft/items/{name}.json", definition)
+
+
+def ramp(colours, t):
+    t = max(0, min(1, t)) * (len(colours) - 1)
+    i = min(int(t), len(colours) - 2)
+    return mix(colours[i], colours[i + 1], t - i)
+
+
+def save_strip(path, frames, frametime):
+    width, height = frames[0].size
+    strip = Image.new("RGBA", (width, height * len(frames)))
+    for i, frame in enumerate(frames):
+        strip.paste(frame, (0, i * height))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    strip.save(path, optimize=True)
+    write_json(Path(f"{path}.mcmeta"), {"animation": {"frametime": frametime}})
+
+
+def write_pearl(vanilla):
+    """Ender pearl in poison greens with venom swirling inside; thrown pearls match."""
+    light = vanilla.light("item/ender_pearl")
+    top = max(light.values())
+    greens = ((8, 18, 10), (30, 62, 28), (74, 138, 52), VENOM_BRIGHT)
+    frames = []
+    for f in range(32):
+        img = Image.new("RGBA", (16, 16))
+        for (x, y), level in light.items():
+            colour = ramp(greens, level / top)
+            dx, dy = x - 7.5, y - 7.5
+            radius = math.hypot(dx, dy)
+            if radius < 5.6:
+                arm = math.cos(2 * math.atan2(dy, dx) + radius * 0.9 - 2 * math.pi * f / 32)
+                colour = mix(colour, VENOM, 0.6 * max(0, arm) ** 2)
+            img.putpixel((x, y), tuple(round(c) for c in colour) + (255,))
+        frames.append(img)
+    save_strip(PACK / "assets/minecraft/textures/item/ender_pearl.png", frames, 2)
+
+
+def write_shield(vanilla):
+    """Plain shield in dark green-gray with the wave on its front. Banner shields stay vanilla."""
+    light = vanilla.light("entity/shield_base_nopattern")
+    size = len(WAVE)
+    frames = []
+    for f in range(32):
+        img = Image.new("RGBA", (64, 64))
+        for (x, y), level in light.items():
+            colour = ramp(((8, 12, 8), (52, 66, 52), (112, 132, 108)), level * 1.3)
+            if 2 <= x < 12 and 2 <= y < 22:
+                place = (y + abs(x - 6.5) * WAVE_SLOPE - f / 32 * size * 2) % size
+                step = int(place) % size
+                opacity = WAVE[step] + (WAVE[(step + 1) % size] - WAVE[step]) * (place % 1)
+                colour = mix(colour, VENOM, 1.3 * opacity)
+            img.putpixel((x, y), tuple(round(c) for c in colour) + (255,))
+        frames.append(img)
+    save_strip(PACK / "assets/minecraft/textures/entity/shield_base_nopattern.png", frames, 2)
 
 
 # --- cobweb ----------------------------------------------------------------
@@ -330,7 +455,7 @@ def main():
     vanilla = Vanilla(sys.argv[1])
     shutil.rmtree(PACK, ignore_errors=True)
     write_json(PACK / "pack.mcmeta", {"pack": {
-        "description": "\u00a72Poison Hydra\u00a7r\n\u00a77Venom on swords, armor and cobwebs",
+        "description": "\u00a72Poison Hydra\u00a7r\n\u00a77Venom on swords, armor, tools and webs",
         "min_format": 75, "max_format": 75}})
 
     misc = PACK / "assets/minecraft/textures/misc"
@@ -341,6 +466,9 @@ def main():
         write_json(Path(f"{path}.mcmeta"), {"texture": {"blur": True}})
     write_swords()
     write_armor(vanilla)
+    write_utilities(vanilla)
+    write_pearl(vanilla)
+    write_shield(vanilla)
     write_cobweb(vanilla)
     glint_texture().save(PACK / "pack.png")
 

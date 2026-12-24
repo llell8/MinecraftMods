@@ -22,7 +22,13 @@
         "texture": "minecraft:leather_overlay"
       },
       {
-        "texture": "minecraft:hydra/leather"
+        "texture": "minecraft:hydra/leather",
+        "dyeable": {
+          "color_when_undyed": -6265536
+        }
+      },
+      {
+        "texture": "minecraft:hydra/leather_overlay"
       }
     ],
     "humanoid_leggings": [
@@ -36,7 +42,13 @@
         "texture": "minecraft:leather_overlay"
       },
       {
-        "texture": "minecraft:hydra/leather"
+        "texture": "minecraft:hydra/leather",
+        "dyeable": {
+          "color_when_undyed": -6265536
+        }
+      },
+      {
+        "texture": "minecraft:hydra/leather_overlay"
       }
     ]
   }

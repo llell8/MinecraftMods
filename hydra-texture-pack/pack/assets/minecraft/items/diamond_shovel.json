@@ -1,0 +1,15 @@
+{
+  "model": {
+    "type": "minecraft:composite",
+    "models": [
+      {
+        "type": "minecraft:model",
+        "model": "minecraft:item/diamond_shovel"
+      },
+      {
+        "type": "minecraft:model",
+        "model": "minecraft:item/hydra/diamond_shovel"
+      }
+    ]
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "model": {
+    "type": "minecraft:condition",
+    "on_false": {
+      "type": "minecraft:composite",
+      "models": [
+        {
+          "type": "minecraft:model",
+          "model": "minecraft:item/elytra"
+        },
+        {
+          "type": "minecraft:model",
+          "model": "minecraft:item/hydra/elytra"
+        }
+      ]
+    },
+    "on_true": {
+      "type": "minecraft:composite",
+      "models": [
+        {
+          "type": "minecraft:model",
+          "model": "minecraft:item/elytra_broken"
+        },
+        {
+          "type": "minecraft:model",
+          "model": "minecraft:item/hydra/elytra_broken"
+        }
+      ]
+    },
+    "property": "minecraft:broken"
+  }
+}
