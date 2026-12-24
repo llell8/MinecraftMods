@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
 """Generates the Poison Hydra resource pack (Minecraft 1.21.11) and its zip.
 
-    python3 generate.py      (needs Pillow)
+    python3 generate.py path/to/1.21.11/client.jar      (needs Pillow)
+
+The game's own jar is only read for the outlines of armor and cobwebs and for the
+item definitions the pack adds its venom layers to. No vanilla picture is copied.
 
 pack/ is rebuilt from scratch on every run, so change the art here, not there.
 """
+import io
 import json
 import math
 import random
 import shutil
+import sys
 import zipfile
 from pathlib import Path
 
@@ -105,7 +110,7 @@ DISPLAY = {
 }
 
 
-def write_effect(name, frames):
+def write_effect(name, frames, display=DISPLAY):
     """Save an effect's animation and a model that lays it flat on both sides of the sword."""
     strip = Image.new("RGBA", (16, 16 * len(frames)))
     for i, frame in enumerate(frames):
@@ -121,7 +126,7 @@ def write_effect(name, frames):
     texture = f"minecraft:item/hydra/{name}"
     write_json(PACK / f"assets/minecraft/models/item/hydra/{name}.json", {
         "gui_light": "front", "textures": {"effect": texture, "particle": texture},
-        "display": DISPLAY,
+        "display": display,
         "elements": [sheet(8.52, "south", [0, 0, 16, 16]), sheet(7.48, "north", [16, 0, 0, 16])]})
     return {"type": "minecraft:model", "model": texture}
 
@@ -134,10 +139,169 @@ def write_swords():
                 {"type": "minecraft:model", "model": f"minecraft:item/{tier}_sword"}, venom]}})
 
 
+# --- armor -----------------------------------------------------------------
+
+# Armor item name -> worn armor texture name.
+ARMOR = {"leather": "leather", "chainmail": "chainmail", "copper": "copper", "iron": "iron",
+         "golden": "gold", "diamond": "diamond", "netherite": "netherite", "turtle": "turtle_scute"}
+ARMOR_VENOM = (82, 146, 58)     # darker than on swords, since armor shows much more of it
+PIECES = ("helmet", "chestplate", "leggings", "boots")
+# Vanilla transforms for flat items that are not tools.
+ITEM_DISPLAY = {
+    "ground": DISPLAY["ground"], "head": DISPLAY["head"], "fixed": DISPLAY["fixed"],
+    "thirdperson_righthand": {"translation": [0, 3, 1], "scale": [0.55] * 3},
+    "firstperson_righthand": DISPLAY["firstperson_righthand"],
+}
+
+
+class Vanilla:
+    """Reads outlines and JSON out of the game's client.jar."""
+
+    def __init__(self, jar):
+        self.zip = zipfile.ZipFile(jar)
+        self.names = set(self.zip.namelist())
+
+    def json(self, path):
+        return json.loads(self.zip.read(f"assets/minecraft/{path}.json"))
+
+    def average_colour(self, path):
+        img = Image.open(io.BytesIO(self.zip.read(f"assets/minecraft/textures/{path}.png"))).convert("RGBA")
+        pixels = [p[:3] for y in range(img.height) for x in range(img.width)
+                  if (p := img.getpixel((x, y)))[3] > 25]
+        return tuple(sum(c) / len(pixels) for c in zip(*pixels))
+
+    def light(self, path):
+        """Brightness 0..1 of every visible pixel, by position."""
+        name = f"assets/minecraft/textures/{path}.png"
+        if name not in self.names:
+            return {}
+        img = Image.open(io.BytesIO(self.zip.read(name))).convert("RGBA")
+        return {(x, y): sum(img.getpixel((x, y))[:3]) / 765
+                for x in range(img.width) for y in range(img.height)
+                if img.getpixel((x, y))[3] > 25}
+
+
+def worn_armor(light, metal, legs):
+    """Venom layer for a 64x32 worn armor sheet, drawn only where the armor has pixels."""
+    img = Image.new("RGBA", (64, 32))
+    if not light:
+        return img
+    average = sum(light.values()) / len(light)
+
+    def put(x, y, colour):
+        if (x, y) in light:             # follow the armor's own light and shadow
+            shade = max(0.7, min(1.2, 1 + (light[x, y] - average)))
+            img.putpixel((x, y), tuple(min(255, round(c * shade)) for c in colour) + (255,))
+
+    # Scales: faint staggered marks, mostly the armor's own colour.
+    scale = mix(metal, VENOM_DARK, 0.38)
+    for x, y in light:
+        if (8 <= y < 16 or y >= 20) and y % 2 == 0 and (x + y) % 4 == 0:
+            put(x, y, scale)
+    # Rim: the lowest pixel of each column, with some columns running higher.
+    for x in range(64):
+        for top, bottom in ((8, 16), (20, 32)):
+            column = [y for y in range(top, bottom) if (x, y) in light]
+            if column:
+                put(x, max(column), ARMOR_VENOM)
+                if x % 4 == 1:
+                    put(x, max(column) - 1, VENOM_DARK)
+    if not legs:
+        for start in (20, 32):          # veins down the chest and the back
+            for y in range(21, 31):
+                put(start + 3 + round(1.4 * math.sin(y * 0.9)), y, ARMOR_VENOM)
+        for x in (10, 13):              # snake eyes on the brow
+            put(x, 9, VENOM_BRIGHT)
+    return img
+
+
+def armor_icon(light):
+    """Venom rim along the bottom of the icon, with two drops running down to it."""
+    def inside(x, y):
+        return all(p in light for p in ((x, y), (x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)))
+    columns = {}
+    for x in range(16):
+        ys = [y for y in range(16) if inside(x, y)]
+        if ys:
+            columns[x] = ys
+    xs = sorted(columns)
+    runs = [(xs[len(xs) // 5], 0.0), (xs[-1 - len(xs) // 5], 0.5)]
+    frames = []
+    for f in range(FRAMES):
+        img = Image.new("RGBA", (16, 16))
+        for x, ys in columns.items():
+            img.putpixel((x, ys[-1]), (ARMOR_VENOM if x % 3 else VENOM_DARK) + (255,))
+        for x, offset in runs:
+            ys = columns[x]
+            head = (f / FRAMES + offset) % 1 * (len(ys) + 5)
+            for i, y in enumerate(ys):
+                if 0 <= head - i < 4:
+                    colour = VENOM_BRIGHT if head - i < 1 else VENOM
+                    img.putpixel((x, y), colour + (round(255 * (1 - (head - i) / 5)),))
+        frames.append(img)
+    return frames
+
+
+def write_armor(vanilla):
+    for item, worn in ARMOR.items():
+        equipment = vanilla.json(f"equipment/{worn}")
+        for layer in ("humanoid", "humanoid_leggings"):
+            if layer not in equipment["layers"]:
+                continue
+            path = f"textures/entity/equipment/{layer}/hydra/{worn}.png"
+            light = vanilla.light(f"entity/equipment/{layer}/{worn}")
+            metal = vanilla.average_colour(f"entity/equipment/{layer}/{worn}")
+            target = PACK / "assets/minecraft" / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            worn_armor(light, metal, layer == "humanoid_leggings").save(target, optimize=True)
+            equipment["layers"][layer].append({"texture": f"minecraft:hydra/{worn}"})
+        write_json(PACK / f"assets/minecraft/equipment/{worn}.json", equipment)
+
+        for piece in PIECES:
+            name = f"{item}_{piece}"
+            light = vanilla.light(f"item/{name}") | vanilla.light(f"item/{name}_overlay")
+            if light:
+                effect = write_effect(name, armor_icon(light), ITEM_DISPLAY)
+                definition = vanilla.json(f"items/{name}")
+                definition["model"] = {"type": "minecraft:composite",
+                                       "models": [definition["model"], effect]}
+                write_json(PACK / f"assets/minecraft/items/{name}.json", definition)
+
+
+# --- cobweb ----------------------------------------------------------------
+
+WEB = ((112, 140, 104), (158, 184, 146), (204, 224, 190))   # shadow, strand, highlight
+
+
+def write_cobweb(vanilla):
+    """Vanilla strands in pale gray-green, so webs stay easy to see, with falling drops."""
+    light = vanilla.light("block/cobweb")
+    hanging = [p for p in light if p[1] < 12 and all((p[0], p[1] + d) not in light for d in (1, 2))]
+    drips = [hanging[i * len(hanging) // 5] for i in range(5)]
+    count = 32
+    strip = Image.new("RGBA", (16, 16 * count))
+    for f in range(count):
+        for (x, y), level in light.items():
+            strip.putpixel((x, 16 * f + y), WEB[0 if level < 0.83 else 1 if level < 0.95 else 2] + (255,))
+        for i, (x, y) in enumerate(drips):
+            t = (f / count + i * 0.382) % 1
+            strip.putpixel((x, 16 * f + y), (VENOM_BRIGHT if 0.25 < t < 0.6 else VENOM) + (255,))
+            fall = 1 if 0.35 < t <= 0.6 else 1 + int((t - 0.6) * 14) if t > 0.6 else 0
+            if fall and y + fall < 16 and t < 0.95:
+                strip.putpixel((x, 16 * f + y + fall), VENOM_BRIGHT + (255,))
+    path = PACK / "assets/minecraft/textures/block/cobweb.png"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    strip.save(path, optimize=True)
+    write_json(Path(f"{path}.mcmeta"), {"animation": {"frametime": 3}})
+
+
 def main():
+    if len(sys.argv) != 2:
+        sys.exit("usage: generate.py path/to/client.jar")
+    vanilla = Vanilla(sys.argv[1])
     shutil.rmtree(PACK, ignore_errors=True)
     write_json(PACK / "pack.mcmeta", {"pack": {
-        "description": "\u00a72Poison Hydra\u00a7r\n\u00a77Venom on every blade",
+        "description": "\u00a72Poison Hydra\u00a7r\n\u00a77Venom on swords, armor and cobwebs",
         "min_format": 75, "max_format": 75}})
 
     misc = PACK / "assets/minecraft/textures/misc"
@@ -147,6 +311,8 @@ def main():
         glint_texture(strength).save(path, optimize=True)
         write_json(Path(f"{path}.mcmeta"), {"texture": {"blur": True}})
     write_swords()
+    write_armor(vanilla)
+    write_cobweb(vanilla)
     glint_texture().save(PACK / "pack.png")
 
     ZIP.parent.mkdir(exist_ok=True)

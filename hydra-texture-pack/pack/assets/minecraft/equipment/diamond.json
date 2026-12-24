@@ -1,0 +1,30 @@
+{
+  "layers": {
+    "horse_body": [
+      {
+        "texture": "minecraft:diamond"
+      }
+    ],
+    "humanoid": [
+      {
+        "texture": "minecraft:diamond"
+      },
+      {
+        "texture": "minecraft:hydra/diamond"
+      }
+    ],
+    "humanoid_leggings": [
+      {
+        "texture": "minecraft:diamond"
+      },
+      {
+        "texture": "minecraft:hydra/diamond"
+      }
+    ],
+    "nautilus_body": [
+      {
+        "texture": "minecraft:diamond"
+      }
+    ]
+  }
+}

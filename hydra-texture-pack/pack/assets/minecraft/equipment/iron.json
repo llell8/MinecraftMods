@@ -1,0 +1,30 @@
+{
+  "layers": {
+    "horse_body": [
+      {
+        "texture": "minecraft:iron"
+      }
+    ],
+    "humanoid": [
+      {
+        "texture": "minecraft:iron"
+      },
+      {
+        "texture": "minecraft:hydra/iron"
+      }
+    ],
+    "humanoid_leggings": [
+      {
+        "texture": "minecraft:iron"
+      },
+      {
+        "texture": "minecraft:hydra/iron"
+      }
+    ],
+    "nautilus_body": [
+      {
+        "texture": "minecraft:iron"
+      }
+    ]
+  }
+}
