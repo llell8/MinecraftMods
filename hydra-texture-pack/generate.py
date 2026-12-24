@@ -181,68 +181,90 @@ class Vanilla:
                 if img.getpixel((x, y))[3] > 25}
 
 
+# Opacity of the see-through poison wave, from its fading tail to its front.
+WAVE = (0, 0, 0, 0.12, 0.24, 0.36, 0.48, 0.62)
+
+# Worn armor cannot be animated by a texture, so the armor shader draws the wave. This
+# pixel, in a corner no armor uses, tells the shader which textures to do it on.
+WAVE_MARK = (71, 13, 200, 3)
+WAVE_SHADER = """
+    // Poison Hydra: see-through, arrow-shaped waves sliding down worn armor.
+    if (textureSize(Sampler0, 0) == ivec2(64, 32) && color.a > 0.0 && color.a < 0.1
+            && ivec4(round(texelFetch(Sampler0, ivec2(0), 0) * 255.0)) == ivec4(%(mark)s)) {
+        ivec2 texel = ivec2(floor(texCoord0 * vec2(64.0, 32.0)));
+        bool head = texel.y >= 8 && texel.y < 16;
+        if (!head && texel.y < 20) discard;
+        // Middle of the body-part side this texel is on: 8 wide on head, chest and back.
+        float centre = float(texel.x / 4 * 4) + 1.5;
+        if (head) centre = float(texel.x / 8 * 8) + 3.5;
+        else if (texel.x >= 20 && texel.x < 28) centre = 23.5;
+        else if (texel.x >= 32 && texel.x < 40) centre = 35.5;
+        float slide = floor(GameTime * 24000.0 * 0.25);     // 5 texels a second
+        int step = int(mod(float(texel.y) + floor(abs(float(texel.x) - centre)) - slide, 8.0));
+        float opacity = float[8](%(wave)s)[step];
+        if (opacity == 0.0) discard;
+        vec3 venom = step == 7 ? vec3(%(bright)s) : step == 6 ? vec3(%(venom)s) : vec3(%(dark)s);
+        color = vec4(mix(color.rgb, venom / 255.0, opacity), 1.0);
+    }
+"""
+
+
+def write_armor_shader(vanilla):
+    """The game's own entity shader with the wave added; other textures are untouched."""
+    path = "assets/minecraft/shaders/core/entity.fsh"
+    source = vanilla.zip.read(path).decode()
+    include = "#moj_import <minecraft:dynamictransforms.glsl>\n"
+    sample = "    vec4 color = texture(Sampler0, texCoord0);\n"
+    if source.count(include) != 1 or source.count(sample) != 1:
+        sys.exit("entity.fsh is not the 1.21.11 version this script knows")
+    def numbers(values):
+        return ", ".join(str(v) for v in values)
+    wave = WAVE_SHADER % {
+        "mark": numbers(WAVE_MARK), "wave": numbers(float(v) for v in WAVE),
+        "bright": numbers(VENOM_BRIGHT), "venom": numbers(VENOM), "dark": numbers(ARMOR_VENOM)}
+    source = source.replace(include, include + "#moj_import <minecraft:globals.glsl>\n")
+    source = source.replace(sample, sample + wave)
+    target = PACK / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(source)
+
+
 def worn_armor(light, metal, legs):
-    """Venom layer for a 64x32 worn armor sheet, drawn only where the armor has pixels."""
+    """Nearly invisible layer (alpha 16) carrying the metal colour the wave blends with."""
     img = Image.new("RGBA", (64, 32))
     if not light:
         return img
     average = sum(light.values()) / len(light)
-
-    def put(x, y, colour):
-        if (x, y) in light:             # follow the armor's own light and shadow
-            shade = max(0.7, min(1.2, 1 + (light[x, y] - average)))
-            img.putpixel((x, y), tuple(min(255, round(c * shade)) for c in colour) + (255,))
-
-    # Scales: faint staggered marks, mostly the armor's own colour.
-    scale = mix(metal, VENOM_DARK, 0.38)
-    for x, y in light:
-        if (8 <= y < 16 or y >= 20) and y % 2 == 0 and (x + y) % 4 == 0:
-            put(x, y, scale)
-    # Rim: the lowest pixel of each column, with some columns running higher.
-    for x in range(64):
-        for top, bottom in ((8, 16), (20, 32)):
-            column = [y for y in range(top, bottom) if (x, y) in light]
-            if column:
-                put(x, max(column), ARMOR_VENOM)
-                if x % 4 == 1:
-                    put(x, max(column) - 1, VENOM_DARK)
+    for (x, y), level in light.items():
+        img.putpixel((x, y), tuple(min(255, round(c * level / average)) for c in metal) + (16,))
     if not legs:
-        for start in (20, 32):          # veins down the chest and the back
-            for y in range(21, 31):
-                put(start + 3 + round(1.4 * math.sin(y * 0.9)), y, ARMOR_VENOM)
         for x in (10, 13):              # snake eyes on the brow
-            put(x, 9, VENOM_BRIGHT)
+            if (x, 9) in light:
+                img.putpixel((x, 9), VENOM_BRIGHT + (255,))
+    img.putpixel((0, 0), WAVE_MARK)
     return img
 
 
 def armor_icon(light):
-    """Venom rim along the bottom of the icon, with two drops running down to it."""
-    def inside(x, y):
-        return all(p in light for p in ((x, y), (x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)))
-    columns = {}
-    for x in range(16):
-        ys = [y for y in range(16) if inside(x, y)]
-        if ys:
-            columns[x] = ys
-    xs = sorted(columns)
-    runs = [(xs[len(xs) // 5], 0.0), (xs[-1 - len(xs) // 5], 0.5)]
+    """Arrow-shaped poison waves sliding down the icon, inside its outline."""
+    inside = [(x, y) for x, y in light if all(
+        p in light for p in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)))]
+    wave, passes = len(WAVE), 2         # texels between waves, waves per loop
     frames = []
     for f in range(FRAMES):
         img = Image.new("RGBA", (16, 16))
-        for x, ys in columns.items():
-            img.putpixel((x, ys[-1]), (ARMOR_VENOM if x % 3 else VENOM_DARK) + (255,))
-        for x, offset in runs:
-            ys = columns[x]
-            head = (f / FRAMES + offset) % 1 * (len(ys) + 5)
-            for i, y in enumerate(ys):
-                if 0 <= head - i < 4:
-                    colour = VENOM_BRIGHT if head - i < 1 else VENOM
-                    img.putpixel((x, y), colour + (round(255 * (1 - (head - i) / 5)),))
+        shift = int(f / FRAMES * wave * passes)
+        for x, y in inside:
+            step = int(y + abs(x - 7.5) - shift) % wave
+            if WAVE[step]:
+                colour = VENOM_BRIGHT if step == 7 else VENOM if step == 6 else ARMOR_VENOM
+                img.putpixel((x, y), colour + (round(255 * WAVE[step]),))
         frames.append(img)
     return frames
 
 
 def write_armor(vanilla):
+    write_armor_shader(vanilla)
     for item, worn in ARMOR.items():
         equipment = vanilla.json(f"equipment/{worn}")
         for layer in ("humanoid", "humanoid_leggings"):
@@ -251,6 +273,8 @@ def write_armor(vanilla):
             path = f"textures/entity/equipment/{layer}/hydra/{worn}.png"
             light = vanilla.light(f"entity/equipment/{layer}/{worn}")
             metal = vanilla.average_colour(f"entity/equipment/{layer}/{worn}")
+            if worn == "leather":       # drawn in gray and dyed by the game; use undyed brown
+                metal = tuple(m * c / 255 for m, c in zip(metal, (160, 101, 64)))
             target = PACK / "assets/minecraft" / path
             target.parent.mkdir(parents=True, exist_ok=True)
             worn_armor(light, metal, layer == "humanoid_leggings").save(target, optimize=True)
@@ -306,9 +330,9 @@ def main():
 
     misc = PACK / "assets/minecraft/textures/misc"
     misc.mkdir(parents=True)
-    for name, strength in (("item", 1.0), ("armor", ARMOR_STRENGTH)):
+    for name, picture in (("item", glint_texture()), ("armor", glint_texture(ARMOR_STRENGTH))):
         path = misc / f"enchanted_glint_{name}.png"
-        glint_texture(strength).save(path, optimize=True)
+        picture.save(path, optimize=True)
         write_json(Path(f"{path}.mcmeta"), {"texture": {"blur": True}})
     write_swords()
     write_armor(vanilla)
