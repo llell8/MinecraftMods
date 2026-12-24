@@ -34,11 +34,13 @@ void main() {
         if (head) centre = float(texel.x / 8 * 8) + 3.5;
         else if (texel.x >= 20 && texel.x < 28) centre = 23.5;
         else if (texel.x >= 32 && texel.x < 40) centre = 35.5;
-        float slide = floor(GameTime * 24000.0 * 0.25);     // 5 texels a second
-        int step = int(mod(float(texel.y) + floor(abs(float(texel.x) - centre)) - slide, 8.0));
-        float opacity = float[8](0.0, 0.0, 0.0, 0.12, 0.24, 0.36, 0.48, 0.62)[step];
-        if (opacity == 0.0) discard;
-        vec3 venom = step == 7 ? vec3(196, 255, 120) : step == 6 ? vec3(112, 196, 72) : vec3(82, 146, 58);
+        float place = mod(float(texel.y) + abs(float(texel.x) - centre) * 0.6
+                - GameTime * 1200.0 * 10.0, 8.0);
+        float wave[8] = float[8](0.0, 0.0, 0.06, 0.13, 0.21, 0.29, 0.36, 0.18);
+        int step = int(place) % 8;
+        float opacity = mix(wave[step], wave[(step + 1) % 8], fract(place));
+        if (opacity < 0.01) discard;
+        vec3 venom = mix(vec3(82, 146, 58), vec3(112, 196, 72), clamp(place - 4.0, 0.0, 1.0));
         color = vec4(mix(color.rgb, venom / 255.0, opacity), 1.0);
     }
 #ifdef ALPHA_CUTOUT

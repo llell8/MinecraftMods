@@ -181,8 +181,10 @@ class Vanilla:
                 if img.getpixel((x, y))[3] > 25}
 
 
-# Opacity of the see-through poison wave, from its fading tail to its front.
-WAVE = (0, 0, 0, 0.12, 0.24, 0.36, 0.48, 0.62)
+# Opacity of the see-through poison wave, from its fading tail to its soft front.
+WAVE = (0.0, 0.0, 0.06, 0.13, 0.21, 0.29, 0.36, 0.18)
+WAVE_SLOPE = 0.6                # how pointed the arrow is; 1 is a sharp V
+WAVE_SPEED = 10                 # texels a second on worn armor
 
 # Worn armor cannot be animated by a texture, so the armor shader draws the wave. This
 # pixel, in a corner no armor uses, tells the shader which textures to do it on.
@@ -199,11 +201,13 @@ WAVE_SHADER = """
         if (head) centre = float(texel.x / 8 * 8) + 3.5;
         else if (texel.x >= 20 && texel.x < 28) centre = 23.5;
         else if (texel.x >= 32 && texel.x < 40) centre = 35.5;
-        float slide = floor(GameTime * 24000.0 * 0.25);     // 5 texels a second
-        int step = int(mod(float(texel.y) + floor(abs(float(texel.x) - centre)) - slide, 8.0));
-        float opacity = float[8](%(wave)s)[step];
-        if (opacity == 0.0) discard;
-        vec3 venom = step == 7 ? vec3(%(bright)s) : step == 6 ? vec3(%(venom)s) : vec3(%(dark)s);
+        float place = mod(float(texel.y) + abs(float(texel.x) - centre) * %(slope)s
+                - GameTime * 1200.0 * %(speed)s, 8.0);
+        float wave[8] = float[8](%(wave)s);
+        int step = int(place) %% 8;
+        float opacity = mix(wave[step], wave[(step + 1) %% 8], fract(place));
+        if (opacity < 0.01) discard;
+        vec3 venom = mix(vec3(%(dark)s), vec3(%(venom)s), clamp(place - 4.0, 0.0, 1.0));
         color = vec4(mix(color.rgb, venom / 255.0, opacity), 1.0);
     }
 """
@@ -221,7 +225,7 @@ def write_armor_shader(vanilla):
         return ", ".join(str(v) for v in values)
     wave = WAVE_SHADER % {
         "mark": numbers(WAVE_MARK), "wave": numbers(float(v) for v in WAVE),
-        "bright": numbers(VENOM_BRIGHT), "venom": numbers(VENOM), "dark": numbers(ARMOR_VENOM)}
+        "slope": WAVE_SLOPE, "speed": float(WAVE_SPEED), "venom": numbers(VENOM), "dark": numbers(ARMOR_VENOM)}
     source = source.replace(include, include + "#moj_import <minecraft:globals.glsl>\n")
     source = source.replace(sample, sample + wave)
     target = PACK / path
@@ -249,16 +253,17 @@ def armor_icon(light):
     """Arrow-shaped poison waves sliding down the icon, inside its outline."""
     inside = [(x, y) for x, y in light if all(
         p in light for p in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)))]
-    wave, passes = len(WAVE), 2         # texels between waves, waves per loop
+    size, passes = len(WAVE), 4         # texels between waves, waves per loop
     frames = []
     for f in range(FRAMES):
         img = Image.new("RGBA", (16, 16))
-        shift = int(f / FRAMES * wave * passes)
         for x, y in inside:
-            step = int(y + abs(x - 7.5) - shift) % wave
-            if WAVE[step]:
-                colour = VENOM_BRIGHT if step == 7 else VENOM if step == 6 else ARMOR_VENOM
-                img.putpixel((x, y), colour + (round(255 * WAVE[step]),))
+            place = (y + abs(x - 7.5) * WAVE_SLOPE - f / FRAMES * size * passes) % size
+            step = int(place) % size
+            opacity = WAVE[step] + (WAVE[(step + 1) % size] - WAVE[step]) * (place % 1)
+            colour = mix(ARMOR_VENOM, VENOM, max(0, min(1, place - 4)))
+            # Icons are tiny, so the wave is a little stronger there.
+            img.putpixel((x, y), tuple(round(c) for c in colour) + (round(255 * 1.3 * opacity),))
         frames.append(img)
     return frames
 
