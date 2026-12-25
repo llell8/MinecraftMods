@@ -146,7 +146,9 @@ def write_swords():
 ARMOR = {"leather": "leather", "chainmail": "chainmail", "copper": "copper", "iron": "iron",
          "golden": "gold", "diamond": "diamond", "netherite": "netherite", "turtle": "turtle_scute"}
 ARMOR_VENOM = (82, 146, 58)     # darker than on swords, since armor shows much more of it
-ARMOR_LIGHT = 0.64              # armor brightness; 1 is vanilla, lower is blacker
+NETHERITE_LIGHT = 0.75          # worn netherite is darkened; all other armor keeps its brightness
+# Vanilla's netherite icons are very dark already, so they are lifted slightly instead.
+NETHERITE_ICON, NETHERITE_OUTLINE = ((176, 196, 172), 0.1), (78, 90, 75, 255)
 PIECES = ("helmet", "chestplate", "leggings", "boots")
 # Vanilla transforms for flat items that are not tools.
 ITEM_DISPLAY = {
@@ -246,33 +248,40 @@ def write_armor_shader(vanilla):
     target.write_text(source)
 
 
-def worn_armor(light, shades):
-    """Darkened armor at alpha 16, which the shader draws solid with the wave on top."""
+def worn_armor(light, shades, brightness):
+    """The armor's shading at alpha 16, which the shader draws solid with the wave on top."""
     img = Image.new("RGBA", (64, 32))
     for (x, y), level in light.items():
         shade = shades[min(7, int(level * 8 + 1e-6))]
-        img.putpixel((x, y), tuple(round(c * ARMOR_LIGHT) for c in shade) + (16,))
+        img.putpixel((x, y), tuple(round(c * brightness) for c in shade) + (16,))
     img.putpixel((0, 0), WAVE_MARK)
     return img
 
 
-def wave_icon(light, tint=(0, 0, 0), dark=1 - ARMOR_LIGHT):
-    """Darkened icon with arrow-shaped poison waves sliding down inside its outline."""
+def wave_icon(light, outline, tint=((0, 0, 0), 0)):
+    """Armor icon overlay: poison waves inside, and a soft outline over vanilla's black one.
+
+    outline is the colour and opacity drawn over the icon's outermost pixels, and tint the
+    colour and strength laid over the rest.
+    """
     size, passes = len(WAVE), 4         # texels between waves, waves per loop
     frames = []
     for f in range(FRAMES):
         img = Image.new("RGBA", (16, 16))
         for x, y in light:
-            opacity, colour = 0, tint
+            opacity, colour = 0, tint[0]
             if all(p in light for p in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1))):
                 place = (y + abs(x - 7.5) * WAVE_SLOPE - f / FRAMES * size * passes) % size
                 step = int(place) % size
                 # Icons are tiny, so the wave is a little stronger there.
                 opacity = 1.3 * (WAVE[step] + (WAVE[(step + 1) % size] - WAVE[step]) * (place % 1))
                 colour = mix(ARMOR_VENOM, VENOM, max(0, min(1, place - 4)))
-            alpha = opacity + dark * (1 - opacity)
+            else:
+                img.putpixel((x, y), outline)
+                continue
+            alpha = opacity + tint[1] * (1 - opacity)
             if alpha:
-                rgb = mix(tint, colour, opacity / alpha)
+                rgb = mix(tint[0], colour, opacity / alpha)
                 img.putpixel((x, y), tuple(round(c) for c in rgb) + (round(255 * alpha),))
         frames.append(img)
     return frames
@@ -294,7 +303,8 @@ def write_armor(vanilla):
                     continue
                 target = PACK / f"assets/minecraft/textures/entity/equipment/{layer}/hydra/{name}.png"
                 target.parent.mkdir(parents=True, exist_ok=True)
-                worn_armor(light, vanilla.shades(source)).save(target, optimize=True)
+                worn_armor(light, vanilla.shades(source),
+                           NETHERITE_LIGHT if worn == "netherite" else 1).save(target, optimize=True)
                 entry = {"texture": f"minecraft:hydra/{name}"}
                 base = equipment["layers"][layer][0]
                 if name == worn and "dyeable" in base:
@@ -306,7 +316,17 @@ def write_armor(vanilla):
             name = f"{item}_{piece}"
             light = vanilla.light(f"item/{name}") | vanilla.light(f"item/{name}_overlay")
             if light:
-                effect = write_effect(name, wave_icon(light), ITEM_DISPLAY)
+                if item == "leather":       # white works with any dye
+                    outline = (255, 255, 255, 60)
+                else:                       # the metal's own colour, a little green and dim
+                    shades = vanilla.shades(f"item/{name}")
+                    metal = shades[sorted(shades)[len(shades) // 2]]
+                    outline = tuple(round(0.8 * c) for c in mix(metal, VENOM_DARK, 0.3)) + (255,)
+                if item == "netherite":
+                    icon = wave_icon(light, NETHERITE_OUTLINE, NETHERITE_ICON)
+                else:
+                    icon = wave_icon(light, outline)
+                effect = write_effect(name, icon, ITEM_DISPLAY)
                 definition = vanilla.json(f"items/{name}")
                 definition["model"] = {"type": "minecraft:composite",
                                        "models": [definition["model"], effect]}
@@ -389,29 +409,40 @@ def write_shield(vanilla):
     write_json(PACK / "assets/minecraft/items/shield.json", definition)
 
 
-GUST = (                        # outline of the wind charge item
-    "................", "................", "....######......", "..##########....",
-    "....#########...", ".#############..", "############....", "..#############.",
-    "...#############", ".#############..", "..###########...", "....##########..",
-    "...########.....", ".....#####......", "................", "................")
-
-
 def write_wind_charge(vanilla):
-    """A ball of pale green wind, much lighter than the pearl so the two never look alike."""
+    """A pale green gust whose shape spins: its layers sway and puffs circle round it.
+
+    Each layer keeps its own colours, so it is the wind that moves and not the shading.
+    It is much lighter than the pearl, so the two never look alike.
+    """
     greens = ((44, 92, 46), (104, 172, 84), (172, 226, 140), (232, 255, 212))
+    count = 24
     frames = []
-    for f in range(24):
+    for f in range(count):
         img = Image.new("RGBA", (16, 16))
-        for y, row in enumerate(GUST):
-            for x, mark in enumerate(row):
-                if mark != "#":
-                    continue
-                # Streaks blowing sideways, bent round the ball, lit from above.
-                bend = 0.35 * (y - 7.5) ** 2 / 5
-                streak = math.sin(2 * math.pi * ((x + bend + 3 * (y // 2)) / 12 - f / 24))
-                edge = x == 0 or x == 15 or row[x - 1] == "." or row[x + 1] == "."
-                level = 0.62 + 0.36 * streak - 0.03 * (y - 7) - (0.22 if edge else 0)
+        turn = 2 * math.pi * f / count
+
+        def put(x, y, level):
+            if 0 <= x < 16 and 0 <= y < 16:
                 img.putpixel((x, y), tuple(round(c) for c in ramp(greens, level)) + (255,))
+
+        def puffs(front):
+            for start, y, reach in ((0, 4, 6.4), (2.1, 7, 7.4), (4.2, 11, 6.2)):
+                for tail in range(4):           # a short curved streak behind each puff
+                    angle = turn + start - 0.2 * tail
+                    if (math.sin(angle) > 0) == front:
+                        put(round(7.5 + reach * math.cos(angle)),
+                            round(y + 1.4 * math.sin(angle)), 1 - 0.13 * tail - (0 if front else 0.45))
+
+        puffs(front=False)
+        for y in range(2, 14):
+            half = math.sqrt(36 - (y - 7.5) ** 2) * (0.92 if y // 2 % 2 else 0.74)
+            centre = 7.5 + 1.5 * math.sin(turn + 1.1 * (y // 2))
+            for x in range(16):
+                across = (x - centre) / half
+                if abs(across) <= 1:
+                    put(x, y, 0.72 - 0.34 * across - (0.2 if y % 2 else 0) - 0.015 * (y - 7))
+        puffs(front=True)
         frames.append(img)
     save_strip(PACK / "assets/minecraft/textures/item/wind_charge.png", frames, 1)
 
