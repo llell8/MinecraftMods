@@ -409,42 +409,30 @@ def write_shield(vanilla):
     write_json(PACK / "assets/minecraft/items/shield.json", definition)
 
 
+GUST = (                        # outline of the wind charge item
+    "................", "................", "....######......", "..##########....",
+    "....#########...", ".#############..", "############....", "..#############.",
+    "...#############", ".#############..", "..###########...", "....##########..",
+    "...########.....", ".....#####......", "................", "................")
+
+
 def write_wind_charge(vanilla):
-    """A pale green gust whose shape spins: its layers sway and puffs circle round it.
-
-    Each layer keeps its own colours, so it is the wind that moves and not the shading.
-    It is much lighter than the pearl, so the two never look alike.
-    """
+    """A pale green gust that glitches: it swaps with a flipped, inverted, smoky copy."""
     greens = ((44, 92, 46), (104, 172, 84), (172, 226, 140), (232, 255, 212))
-    count = 24
-    frames = []
-    for f in range(count):
-        img = Image.new("RGBA", (16, 16))
-        turn = 2 * math.pi * f / count
-
-        def put(x, y, level):
-            if 0 <= x < 16 and 0 <= y < 16:
-                img.putpixel((x, y), tuple(round(c) for c in ramp(greens, level)) + (255,))
-
-        def puffs(front):
-            for start, y, reach in ((0, 4, 6.4), (2.1, 7, 7.4), (4.2, 11, 6.2)):
-                for tail in range(4):           # a short curved streak behind each puff
-                    angle = turn + start - 0.2 * tail
-                    if (math.sin(angle) > 0) == front:
-                        put(round(7.5 + reach * math.cos(angle)),
-                            round(y + 1.4 * math.sin(angle)), 1 - 0.13 * tail - (0 if front else 0.45))
-
-        puffs(front=False)
-        for y in range(2, 14):
-            half = math.sqrt(36 - (y - 7.5) ** 2) * (0.92 if y // 2 % 2 else 0.74)
-            centre = 7.5 + 1.5 * math.sin(turn + 1.1 * (y // 2))
-            for x in range(16):
-                across = (x - centre) / half
-                if abs(across) <= 1:
-                    put(x, y, 0.72 - 0.34 * across - (0.2 if y % 2 else 0) - 0.015 * (y - 7))
-        puffs(front=True)
-        frames.append(img)
-    save_strip(PACK / "assets/minecraft/textures/item/wind_charge.png", frames, 1)
+    smoke = ((20, 34, 22), (52, 84, 52), (96, 136, 88), (150, 190, 132))
+    gust, puff = Image.new("RGBA", (16, 16)), Image.new("RGBA", (16, 16))
+    for y, row in enumerate(GUST):
+        for x, mark in enumerate(row):
+            if mark != "#":
+                continue
+            # Streaks of wind, bent round the ball, lit from above.
+            bend = 0.35 * (y - 7.5) ** 2 / 5
+            streak = math.sin(2 * math.pi * (x + bend + 3 * (y // 2)) / 12)
+            edge = x == 0 or x == 15 or row[x - 1] == "." or row[x + 1] == "."
+            level = 0.62 + 0.36 * streak - 0.03 * (y - 7) - (0.22 if edge else 0)
+            gust.putpixel((x, y), tuple(round(c) for c in ramp(greens, level)) + (255,))
+            puff.putpixel((15 - x, 15 - y), tuple(round(c) for c in ramp(smoke, 1 - level)) + (255,))
+    save_strip(PACK / "assets/minecraft/textures/item/wind_charge.png", [gust, puff], 3)
 
     # The thrown one is a see-through sheet that the game already spins: recolour it.
     path = "assets/minecraft/textures/entity/projectiles/wind_charge.png"
